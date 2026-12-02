@@ -2032,6 +2032,35 @@
   }
 
   // ── Staff Batch Action Modal (With Tool ID Dropdown) ──────────────────────
+  // Checking out an Available unit while someone is waiting on a request for the
+  // same tool: that check-out fills the request. The requester's name and Battery /
+  // Charger come pre-filled, and their requested unit goes back to Available.
+  // Only linked when it's clear-cut: one person waiting on that tool, and the same
+  // person as any requested lines already picked (one check-out = one name).
+  function linkOpenRequests(selectedItems) {
+    const all    = staffToolsInMemory[currentSuper] || currentTools || [];
+    const k      = t => t.toolName + "|||" + t.toolId;
+    const picked = new Set(selectedItems.map(k)), used = new Set();
+    const selReq = selectedItems.find(t => t.status === "Requested");
+    let anchor   = selReq ? personOf(selReq) : null;
+    return selectedItems.map(item => {
+      if (item.status !== "Available") return null;
+      const open = all.filter(u => u.toolName === item.toolName && u.status === "Requested" && !picked.has(k(u)) && !used.has(k(u)));
+      if (!open.length) return null;
+      if (new Set(open.map(personOf)).size !== 1) return null;   // several people waiting: pick their line instead
+      if (anchor && personOf(open[0]) !== anchor) return null;
+      anchor = personOf(open[0]);
+      used.add(k(open[0]));
+      return open[0];
+    });
+  }
+
+  // The "fills X's request" tag only shows while the name matches the requester.
+  function updateLinkTags() {
+    const n = ((document.getElementById("staff-action-name") || {}).value || "").trim().toLowerCase();
+    document.querySelectorAll(".link-tag").forEach(el => { el.style.display = el.dataset.person === n ? "" : "none"; });
+  }
+
   function openStaffBatchActionModal(actionType) {
     if (selectedStaffKeys.size === 0) return;
 
@@ -2039,7 +2068,9 @@
     const selectedItems = getSelectedStaffItems();
     if (!selectedItems.length) return;
 
-    const firstItem   = selectedItems.find(t => t.status !== "Available") || selectedItems[0];
+    const links       = actionType === "checkOut" ? linkOpenRequests(selectedItems) : [];
+    const firstLink   = links.find(Boolean);
+    const firstItem   = selectedItems.find(t => t.status !== "Available") || firstLink || selectedItems[0];
     const defaultName = firstItem.name || firstItem.checkedOutBy || "";
 
     const titleEl    = document.getElementById("staff-action-title");
@@ -2063,10 +2094,14 @@
 
       const allSuperTools = staffToolsInMemory[currentSuper] || [];
 
-      itemsList.innerHTML = selectedItems.map((item) => {
-        // A requested tool comes in with the requester's Battery / Charger already ticked
-        const pre = item.status === "Requested" ? parseExtras(item.extras) : {};
+      itemsList.innerHTML = selectedItems.map((item, idx) => {
+        // A requested tool (or an Available one that fills an open request) comes in
+        // with the requester's Battery / Charger already ticked
+        const link    = links[idx];
+        const pre     = item.status === "Requested" ? parseExtras(item.extras) : link ? parseExtras(link.extras) : {};
         const fromReq = item.status === "Requested" && (pre.battery || pre.charger);
+        const linkTag = link
+          ? `<span class="from-request link-tag" data-person="${esc(personOf(link))}">fills ${esc(link.name || link.checkedOutBy)}'s request</span>` : "";
         const matchingUnits = allSuperTools.filter(u => u.toolName === item.toolName);
         const validUnits    = matchingUnits.filter(u => u.toolId === item.toolId || u.status === "Available");
 
@@ -2082,10 +2117,10 @@
               <div style="font-weight:600; font-size:14px; color:#1a1a2e;">${esc(item.toolName)}</div>
               <div style="font-size:11px; color:#888;">${item.status === "Requested" ? "Requested ID: " + esc(item.toolId) + (item.name ? " · " + esc(item.name) : "") : "Selected ID: " + esc(item.toolId)}</div>
             </div>
-            <select class="staff-tool-id-select" data-orig-id="${esc(item.toolId)}" data-tool-name="${esc(item.toolName)}" style="padding:6px 8px; border-radius:6px; border:1.5px solid #e0e0e0; font-size:13px; font-weight:600; background:#fff; color:#1a1a2e;">
+            <select class="staff-tool-id-select" data-orig-id="${esc(link ? link.toolId : item.toolId)}" data-link-person="${esc(link ? personOf(link) : "")}" data-tool-name="${esc(item.toolName)}" style="padding:6px 8px; border-radius:6px; border:1.5px solid #e0e0e0; font-size:13px; font-weight:600; background:#fff; color:#1a1a2e;">
               ${optionsHtml}
             </select>
-            <div class="item-extras" style="flex-basis:100%; margin-top:0; align-items:center;">${extrasChips(true, pre, true)}${fromReq ? `<span class="from-request">as requested</span>` : ""}</div>
+            <div class="item-extras" style="flex-basis:100%; margin-top:0; align-items:center;">${extrasChips(true, pre, true)}${fromReq ? `<span class="from-request">as requested</span>` : ""}${linkTag}</div>
           </div>`;
       }).join("");
 
@@ -2127,6 +2162,7 @@
         : "I confirm this tool is in good working condition";
     }
     btn.disabled = (actionType !== "cancel");
+    updateLinkTags();
 
     document.getElementById("staff-action-modal").classList.add("active");
     pushModal("staff-action-modal");
@@ -2184,8 +2220,10 @@
         
         const dropdowns = document.querySelectorAll(".staff-tool-id-select");
         dropdowns.forEach((dd) => {
-          const origId   = dd.dataset.origId;
+          // A linked request is only closed when the tool goes to that requester
+          const linkP    = dd.dataset.linkPerson || "";
           const chosenId = dd.value;
+          const origId   = (linkP && linkP !== name.toLowerCase()) ? chosenId : dd.dataset.origId;
           const tName    = dd.dataset.toolName;
           const x = readExtras(dd.closest(".co-item"));   // this tool's own Battery / Charger
           payloadItems.push({ toolName: tName, toolId: chosenId, originalToolId: origId, name: name, battery: x.battery, charger: x.charger, batteryNo: x.batteryNo });
@@ -2407,6 +2445,7 @@
     var wrap   = document.getElementById("condition-check-wrap");
     var isCancel = wrap && wrap.style.display === "none";
     if (btn) btn.disabled = isCancel ? false : !(name.trim() && chk && chk.checked);
+    updateLinkTags();
   }
 
 
