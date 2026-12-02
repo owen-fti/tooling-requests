@@ -10,6 +10,15 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
+    /* iPhone: quick taps (e.g. typing the PIN) are taps, not double-tap zoom */
+    html, body, button, label, input, select, .pin-key, .tool-card, .staff-tool-card, .super-card {
+      touch-action: manipulation;
+    }
+    .pin-key { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+
+    /* Leave room under the list so the bottom bar never covers the last tool */
+    body.bar-open .page-content { padding-bottom: 110px; }
+
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       background: #f2f4f7;
@@ -723,6 +732,18 @@
     .req-items { display: flex; flex-direction: column; gap: 6px; margin: -4px 0 14px; }
     .req-item { background: #f8f9fa; border-radius: 8px; padding: 8px 10px; }
     .req-item-name { font-size: 13px; font-weight: 600; color: #1a1a2e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* Optional battery number (check-out only, appears when With Battery is ticked) */
+    .batno-wrap { display: none; align-items: center; }
+    .batno-wrap.show { display: inline-flex; }
+    .batno-input {
+      width: 150px; padding: 4px 10px; height: 28px;
+      border: 1.5px dashed #c7c7d9; border-radius: 20px; background: #fff;
+      font-size: 16px; /* 16px stops iOS zooming in */ color: #1a1a2e; outline: none; -webkit-appearance: none;
+    }
+    .batno-input::placeholder { color: #aaa; font-size: 12px; }
+    .batno-input:focus { border-style: solid; border-color: #4f46e5; }
+    .from-request { font-size: 10px; color: #92400e; background: #fef3c7; padding: 2px 7px; border-radius: 20px; font-weight: 600; }
+    .staff-tool-extras { font-size: 11px; color: #4f46e5; font-weight: 600; }
     .history-extras { display: inline-block; margin-left: 6px; font-size: 10px; font-weight: 600; color: #4f46e5;
                       background: #eef2ff; padding: 2px 7px; border-radius: 20px; vertical-align: middle; }
 
@@ -1237,7 +1258,8 @@
       return {
         toolName: res.names[r[0]], toolId: String(r[1]),
         status: typeof r[2] === "number" ? STATUS_NAMES[r[2]] : r[2],
-        name: person, checkedOutBy: person, checkedOutAt: r[4] || ""
+        name: person, checkedOutBy: person, checkedOutAt: r[4] || "",
+        extras: r[5] || ""   // battery / charger on the current request or check-out
       };
     });
   }
@@ -1470,6 +1492,7 @@
     } else {
       bar.classList.remove("visible");
     }
+    syncBarSpace();
   }
 
   function clearSelection() {
@@ -1483,15 +1506,49 @@
   let currentRequestTools = [];
 
   // ── With Battery / With Charger: one small pair of toggles per tool ──
-  function extrasChips(small) {
+  // opts: { battery, charger, batteryNo } to pre-tick; withNumber adds the optional Battery # box (check-out only)
+  function extrasChips(small, opts, withNumber) {
+    opts = opts || {};
     const cls = "extra-chip" + (small ? " sm" : "");
-    return `<label class="${cls}" onclick="event.stopPropagation()"><input type="checkbox" class="x-bat" /> With Battery</label>` +
-           `<label class="${cls}" onclick="event.stopPropagation()"><input type="checkbox" class="x-chg" /> With Charger</label>`;
+    const on  = v => v ? " checked" : "";
+    const batChange = withNumber ? ` onchange="toggleBatNo(this)"` : "";
+    let html =
+      `<label class="${cls}" onclick="event.stopPropagation()"><input type="checkbox" class="x-bat"${on(opts.battery)}${batChange} /> With Battery</label>` +
+      `<label class="${cls}" onclick="event.stopPropagation()"><input type="checkbox" class="x-chg"${on(opts.charger)} /> With Charger</label>`;
+    if (withNumber) {
+      html += `<span class="batno-wrap${opts.battery ? " show" : ""}">` +
+                `<input type="text" class="batno-input" placeholder="Battery # (optional)" maxlength="20"` +
+                ` value="${esc(opts.batteryNo || "")}" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"` +
+                ` onclick="event.stopPropagation()" /></span>`;
+    }
+    return html;
   }
-  // Reads the pair inside one tool's row
+  // Show / hide the Battery # box when With Battery is ticked
+  function toggleBatNo(chk) {
+    const wrap = chk.closest(".item-extras");
+    const box  = wrap && wrap.querySelector(".batno-wrap");
+    if (!box) return;
+    box.classList.toggle("show", chk.checked);
+    if (chk.checked) { const inp = box.querySelector("input"); if (inp && !inp.value) setTimeout(() => inp.focus(), 50); }
+  }
+  // "Battery #12 + Charger" -> { battery: true, charger: true, batteryNo: "12" }
+  function parseExtras(text) {
+    const t = String(text || "");
+    const no = /battery\s*#\s*([^+]+)/i.exec(t);
+    return { battery: /battery/i.test(t), charger: /charger/i.test(t), batteryNo: no ? no[1].trim() : "" };
+  }
+  function extrasLabel(x) {
+    const parts = [];
+    if (x.battery) parts.push("Battery" + (x.batteryNo ? " #" + x.batteryNo : ""));
+    if (x.charger) parts.push("Charger");
+    return parts.join(" + ");
+  }
+  // Reads the toggles (and Battery #) inside one tool's row
   function readExtras(rowEl) {
     const b = rowEl && rowEl.querySelector(".x-bat"), c = rowEl && rowEl.querySelector(".x-chg");
-    return { battery: !!(b && b.checked), charger: !!(c && c.checked) };
+    const n = rowEl && rowEl.querySelector(".batno-input");
+    const battery = !!(b && b.checked);
+    return { battery: battery, charger: !!(c && c.checked), batteryNo: battery && n ? n.value.trim() : "" };
   }
   // Request pop-up: one tool = just the pair; several = a slim line per tool, each with its own pair
   function renderRequestItems(tools) {
@@ -1842,7 +1899,7 @@
       : currentTools.filter(t => t.status === staffFilter);
     const tokens = searchTokens("staff-search");
     const filtered = tokens.length
-      ? byStatus.filter(t => matchesTokens(tokens, normSearch(t.toolName) + " " + normSearch(t.toolId) + " " + normSearch(t.name || t.checkedOutBy)))
+      ? byStatus.filter(t => matchesTokens(tokens, normSearch(t.toolName) + " " + normSearch(t.toolId) + " " + normSearch(t.name || t.checkedOutBy) + " " + normSearch(t.extras)))
       : byStatus;
     setCount("staff-search-count", filtered.length, byStatus.length, "units");
 
@@ -1897,10 +1954,11 @@
     const pillClass     = t.status === "Available" ? "pill-available" : t.status === "Requested" ? "pill-requested" : "pill-checkedout";
     const personName    = t.name || t.checkedOutBy || "";
     const encKey        = encArg(key);
+    const extrasHtml    = (t.status !== "Available" && t.extras) ? `<div class="staff-tool-extras">w/ ${esc(t.extras)}</div>` : "";
     const left = inGroup
-      ? `<div class="staff-tool-id">ID: ${esc(t.toolId)}</div>${personName ? `<div class="staff-tool-person">${esc(personName)}</div>` : ""}`
+      ? `<div class="staff-tool-id">ID: ${esc(t.toolId)}</div>${personName ? `<div class="staff-tool-person">${esc(personName)}</div>` : ""}${extrasHtml}`
       : `<div class="staff-tool-name">${esc(t.toolName)}</div>
-         <div class="staff-tool-id">ID: ${esc(t.toolId)}${personName ? " · " + esc(personName) : ""}</div>`;
+         <div class="staff-tool-id">ID: ${esc(t.toolId)}${personName ? " · " + esc(personName) : ""}</div>${extrasHtml}`;
     return `
         <div class="staff-tool-card${disabledClass}${selectedClass}"
              id="stc-${encKey}"
@@ -1956,12 +2014,20 @@
     } else {
       bar.classList.remove("visible");
     }
+    syncBarSpace();
+  }
+
+  // Extra space at the bottom of the list while a selection bar is showing
+  function syncBarSpace() {
+    const open = !!document.querySelector(".selection-bar.visible");
+    document.body.classList.toggle("bar-open", open);
   }
 
   function clearStaffSelection() {
     selectedStaffKeys.clear();
     const bar = document.getElementById("staff-selection-bar");
     if (bar) bar.classList.remove("visible");
+    syncBarSpace();
     renderStaffTools();
   }
 
@@ -1998,6 +2064,9 @@
       const allSuperTools = staffToolsInMemory[currentSuper] || [];
 
       itemsList.innerHTML = selectedItems.map((item) => {
+        // A requested tool comes in with the requester's Battery / Charger already ticked
+        const pre = item.status === "Requested" ? parseExtras(item.extras) : {};
+        const fromReq = item.status === "Requested" && (pre.battery || pre.charger);
         const matchingUnits = allSuperTools.filter(u => u.toolName === item.toolName);
         const validUnits    = matchingUnits.filter(u => u.toolId === item.toolId || u.status === "Available");
 
@@ -2016,7 +2085,7 @@
             <select class="staff-tool-id-select" data-orig-id="${esc(item.toolId)}" data-tool-name="${esc(item.toolName)}" style="padding:6px 8px; border-radius:6px; border:1.5px solid #e0e0e0; font-size:13px; font-weight:600; background:#fff; color:#1a1a2e;">
               ${optionsHtml}
             </select>
-            <div class="item-extras" style="flex-basis:100%; margin-top:0;">${extrasChips(true)}</div>
+            <div class="item-extras" style="flex-basis:100%; margin-top:0; align-items:center;">${extrasChips(true, pre, true)}${fromReq ? `<span class="from-request">as requested</span>` : ""}</div>
           </div>`;
       }).join("");
 
@@ -2119,7 +2188,7 @@
           const chosenId = dd.value;
           const tName    = dd.dataset.toolName;
           const x = readExtras(dd.closest(".co-item"));   // this tool's own Battery / Charger
-          payloadItems.push({ toolName: tName, toolId: chosenId, originalToolId: origId, name: name, battery: x.battery, charger: x.charger });
+          payloadItems.push({ toolName: tName, toolId: chosenId, originalToolId: origId, name: name, battery: x.battery, charger: x.charger, batteryNo: x.batteryNo });
         });
 
         payloadItems.forEach(item => {
@@ -2131,7 +2200,7 @@
           }
           if (staffToolsInMemory[targetSuper]) {
             const targetIdx = staffToolsInMemory[targetSuper].findIndex(u => u.toolName === item.toolName && u.toolId === item.toolId);
-            if (targetIdx > -1) staffToolsInMemory[targetSuper][targetIdx] = {...staffToolsInMemory[targetSuper][targetIdx], status: "Checked Out", name: name, checkedOutBy: name};
+            if (targetIdx > -1) staffToolsInMemory[targetSuper][targetIdx] = {...staffToolsInMemory[targetSuper][targetIdx], status: "Checked Out", name: name, checkedOutBy: name, extras: extrasLabel(item)};
           }
         });
 
@@ -2175,6 +2244,7 @@
       if (savedAction === "checkOut" && selectedItems.length === 1) {   // single check-out sends flat params
         apiParams.battery = payloadItems[0].battery ? "1" : "0";
         apiParams.charger = payloadItems[0].charger ? "1" : "0";
+        if (payloadItems[0].batteryNo) apiParams.batteryNo = payloadItems[0].batteryNo;
       }
       if (selectedItems.length > 1) {
         apiParams.items = payloadItems;
@@ -2303,6 +2373,7 @@
       else if (action === "CHECKED IN")        badgeClass = "action-checkin";
       else if (action === "REQUEST CANCELLED") badgeClass = "action-cancelled";
       else if (action === "REMOVED")           badgeClass = "action-removed";
+      else if (action === "RENAMED")           badgeClass = "action-cancelled";
       return '<div class="history-card">' +
         '<div class="history-card-top">' +
           '<span>' +
