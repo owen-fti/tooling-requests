@@ -1049,6 +1049,12 @@
     return !!(m && m.classList.contains("active"));
   }
 
+  // One id per Submit. If the same request reaches the server twice (phone or
+  // network sending it again), the server sees the same id and only runs it once.
+  function newRequestId() {
+    return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+  }
+
   // ── API Fetch with Sync Tracking ─────────────────────────────────────────
   async function apiFetch(params) {
     activeSyncRequests++;
@@ -1604,7 +1610,8 @@
         superintendent: targetSuper,
         toolNames:      tools,
         requestedBy:    name,
-        toolExtras:     toolExtras
+        toolExtras:     toolExtras,
+        rid:            newRequestId()
       });
 
       if (res.error) {
@@ -2164,7 +2171,7 @@
       const toastMsg   = `${payloadItems.length} item${payloadItems.length !== 1 ? "s" : ""} updated.`;
       showToast(toastTitle, toastMsg);
 
-      let apiParams = { action: apiEndpointAction, superintendent: targetSuper, name: name };
+      let apiParams = { action: apiEndpointAction, superintendent: targetSuper, name: name, rid: newRequestId() };
       if (savedAction === "checkOut" && selectedItems.length === 1) {   // single check-out sends flat params
         apiParams.battery = payloadItems[0].battery ? "1" : "0";
         apiParams.charger = payloadItems[0].charger ? "1" : "0";
