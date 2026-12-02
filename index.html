@@ -707,6 +707,19 @@
     /* Let the browser skip layout/paint for cards that are off screen */
     .tool-card-container, .staff-tool-card { content-visibility: auto; contain-intrinsic-size: auto 72px; }
 
+    /* ── With Battery / With Charger (small, optional) ── */
+    .extras-row { display: flex; gap: 8px; margin: -4px 0 14px; flex-wrap: wrap; }
+    .extra-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 11px; border: 1.5px solid #e0e0e0; border-radius: 20px;
+      font-size: 12px; font-weight: 600; color: #666; background: #fff;
+      cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none;
+    }
+    .extra-chip input { width: 15px; height: 15px; margin: 0; accent-color: #4f46e5; cursor: pointer; }
+    .extra-chip:has(input:checked) { border-color: #4f46e5; background: #f5f3ff; color: #4f46e5; }
+    .history-extras { display: inline-block; margin-left: 6px; font-size: 10px; font-weight: 600; color: #4f46e5;
+                      background: #eef2ff; padding: 2px 7px; border-radius: 20px; vertical-align: middle; }
+
     .condition-check-wrap input[type="checkbox"] {
       width: 18px; height: 18px; flex-shrink: 0;
       accent-color: #4f46e5; margin-top: 1px; cursor: pointer;
@@ -877,6 +890,10 @@
         placeholder="Enter your name..."
         autocomplete="name" autocorrect="off" spellcheck="false" />
     </div>
+    <div class="extras-row">
+      <label class="extra-chip"><input type="checkbox" id="req-battery" /> With Battery</label>
+      <label class="extra-chip"><input type="checkbox" id="req-charger" /> With Charger</label>
+    </div>
     <button class="btn btn-primary" id="request-btn" onclick="submitRequest()">Request Tool</button>
     <button class="btn btn-cancel" id="request-cancel" onclick="closeRequestModal()">Cancel</button>
   </div>
@@ -901,6 +918,10 @@
         placeholder="Enter name..."
         autocomplete="name" autocorrect="off" spellcheck="false"
         oninput="updateActionBtnState()" />
+    </div>
+    <div class="extras-row" id="staff-extras-row">
+      <label class="extra-chip"><input type="checkbox" id="act-battery" /> With Battery</label>
+      <label class="extra-chip"><input type="checkbox" id="act-charger" /> With Charger</label>
     </div>
     <label class="condition-check-wrap" id="condition-check-wrap">
       <input type="checkbox" id="condition-check" onchange="updateActionBtnState()" />
@@ -1456,6 +1477,15 @@
   let currentRequestTool = null;
   let currentRequestTools = [];
 
+  // Untick "With Battery" / "With Charger" each time a pop-up opens.
+  function resetExtras(prefix) {
+    ["battery", "charger"].forEach(k => { const el = document.getElementById(prefix + "-" + k); if (el) el.checked = false; });
+  }
+  function extrasParams(prefix) {
+    const on = k => { const el = document.getElementById(prefix + "-" + k); return el && el.checked ? "1" : "0"; };
+    return { battery: on("battery"), charger: on("charger") };
+  }
+
   function openMultiRequestModal() {
     const tools = Array.from(selectedTools);
     if (!tools.length) return;
@@ -1465,6 +1495,7 @@
     document.getElementById("request-title").textContent    = `${tools.length} Tools Selected`;
     document.getElementById("request-subtitle").textContent = tools.join("  ·  ");
     document.getElementById("request-name").value = "";
+    resetExtras("req");
     const btn = document.getElementById("request-btn");
     btn.textContent = `Request ${tools.length} Tools`;
     btn.className   = "btn btn-primary";
@@ -1479,6 +1510,7 @@
     document.getElementById("request-title").textContent    = currentRequestTool;
     document.getElementById("request-subtitle").textContent = `Superintendent: ${currentSuper}`;
     document.getElementById("request-name").value = "";
+    resetExtras("req");
     const btn = document.getElementById("request-btn");
     btn.textContent = "Request Tool";
     btn.className   = "btn btn-primary";
@@ -1512,6 +1544,7 @@
 
     try {
       const targetSuper = currentSuper;
+      const extras  = extrasParams("req");
       const tools   = currentRequestTool ? [currentRequestTool] : currentRequestTools;
       const isMulti = tools.length > 1;
 
@@ -1553,7 +1586,9 @@
         action:         "requestTools",
         superintendent: targetSuper,
         toolNames:      tools,
-        requestedBy:    name
+        requestedBy:    name,
+        battery:        extras.battery,
+        charger:        extras.charger
       });
 
       if (res.error) {
@@ -2000,6 +2035,10 @@
     }
     btn.disabled = (actionType !== "cancel");
 
+    resetExtras("act");
+    var extrasRow = document.getElementById("staff-extras-row");
+    if (extrasRow) extrasRow.style.display = (actionType === "checkOut") ? "flex" : "none";
+
     document.getElementById("staff-action-modal").classList.add("active");
     pushModal("staff-action-modal");
   }
@@ -2023,6 +2062,7 @@
     if (isSubmitting) return;
 
     const savedAction = currentStaffAction;
+    const savedExtras = extrasParams("act");
     const name = document.getElementById("staff-action-name").value.trim();
     if (savedAction !== "cancel" && !name) {
       alert("Please enter a name.");
@@ -2112,6 +2152,7 @@
       showToast(toastTitle, toastMsg);
 
       let apiParams = { action: apiEndpointAction, superintendent: targetSuper, name: name };
+      if (savedAction === "checkOut") { apiParams.battery = savedExtras.battery; apiParams.charger = savedExtras.charger; }
       if (selectedItems.length > 1) {
         apiParams.items = payloadItems;
       } else {
@@ -2223,7 +2264,7 @@
     if (query.trim()) {
       var tokens = query.trim().toLowerCase().split(/[\s\-]+/).filter(Boolean);
       filtered = filtered.filter(function(h) {
-        var hay = [h.toolName, h.toolId, h.action, h.name, h.timestamp, h.superintendent].join(" ").toLowerCase();
+        var hay = [h.toolName, h.toolId, h.action, h.extras, h.name, h.timestamp, h.superintendent].join(" ").toLowerCase();
         return tokens.every(function(t) { return hay.indexOf(t) > -1; });
       });
     }
@@ -2241,7 +2282,10 @@
       else if (action === "REMOVED")           badgeClass = "action-removed";
       return '<div class="history-card">' +
         '<div class="history-card-top">' +
-          '<span class="history-action ' + badgeClass + '">' + esc(h.action) + '</span>' +
+          '<span>' +
+            '<span class="history-action ' + badgeClass + '">' + esc(h.action) + '</span>' +
+            (h.extras ? '<span class="history-extras">w/ ' + esc(h.extras) + '</span>' : '') +
+          '</span>' +
           '<span class="history-id">ID: ' + esc(h.toolId || "-") + '</span>' +
         '</div>' +
         '<div class="history-tool-name">' + esc(h.toolName || "") + '</div>' +
