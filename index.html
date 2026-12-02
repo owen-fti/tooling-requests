@@ -717,6 +717,12 @@
     }
     .extra-chip input { width: 15px; height: 15px; margin: 0; accent-color: #4f46e5; cursor: pointer; }
     .extra-chip:has(input:checked) { border-color: #4f46e5; background: #f5f3ff; color: #4f46e5; }
+    .extra-chip.sm { padding: 3px 9px; font-size: 11px; gap: 5px; }
+    .extra-chip.sm input { width: 13px; height: 13px; }
+    .item-extras { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+    .req-items { display: flex; flex-direction: column; gap: 6px; margin: -4px 0 14px; }
+    .req-item { background: #f8f9fa; border-radius: 8px; padding: 8px 10px; }
+    .req-item-name { font-size: 13px; font-weight: 600; color: #1a1a2e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .history-extras { display: inline-block; margin-left: 6px; font-size: 10px; font-weight: 600; color: #4f46e5;
                       background: #eef2ff; padding: 2px 7px; border-radius: 20px; vertical-align: middle; }
 
@@ -890,10 +896,7 @@
         placeholder="Enter your name..."
         autocomplete="name" autocorrect="off" spellcheck="false" />
     </div>
-    <div class="extras-row">
-      <label class="extra-chip"><input type="checkbox" id="req-battery" /> With Battery</label>
-      <label class="extra-chip"><input type="checkbox" id="req-charger" /> With Charger</label>
-    </div>
+    <div id="request-items-list"></div>
     <button class="btn btn-primary" id="request-btn" onclick="submitRequest()">Request Tool</button>
     <button class="btn btn-cancel" id="request-cancel" onclick="closeRequestModal()">Cancel</button>
   </div>
@@ -918,10 +921,6 @@
         placeholder="Enter name..."
         autocomplete="name" autocorrect="off" spellcheck="false"
         oninput="updateActionBtnState()" />
-    </div>
-    <div class="extras-row" id="staff-extras-row">
-      <label class="extra-chip"><input type="checkbox" id="act-battery" /> With Battery</label>
-      <label class="extra-chip"><input type="checkbox" id="act-charger" /> With Charger</label>
     </div>
     <label class="condition-check-wrap" id="condition-check-wrap">
       <input type="checkbox" id="condition-check" onchange="updateActionBtnState()" />
@@ -1477,13 +1476,29 @@
   let currentRequestTool = null;
   let currentRequestTools = [];
 
-  // Untick "With Battery" / "With Charger" each time a pop-up opens.
-  function resetExtras(prefix) {
-    ["battery", "charger"].forEach(k => { const el = document.getElementById(prefix + "-" + k); if (el) el.checked = false; });
+  // ── With Battery / With Charger: one small pair of toggles per tool ──
+  function extrasChips(small) {
+    const cls = "extra-chip" + (small ? " sm" : "");
+    return `<label class="${cls}" onclick="event.stopPropagation()"><input type="checkbox" class="x-bat" /> With Battery</label>` +
+           `<label class="${cls}" onclick="event.stopPropagation()"><input type="checkbox" class="x-chg" /> With Charger</label>`;
   }
-  function extrasParams(prefix) {
-    const on = k => { const el = document.getElementById(prefix + "-" + k); return el && el.checked ? "1" : "0"; };
-    return { battery: on("battery"), charger: on("charger") };
+  // Reads the pair inside one tool's row
+  function readExtras(rowEl) {
+    const b = rowEl && rowEl.querySelector(".x-bat"), c = rowEl && rowEl.querySelector(".x-chg");
+    return { battery: !!(b && b.checked), charger: !!(c && c.checked) };
+  }
+  // Request pop-up: one tool = just the pair; several = a slim line per tool, each with its own pair
+  function renderRequestItems(tools) {
+    const el = document.getElementById("request-items-list");
+    if (tools.length === 1) {
+      el.innerHTML = `<div class="extras-row req-row">${extrasChips(false)}</div>`;
+      return;
+    }
+    el.innerHTML = `<div class="req-items">` + tools.map(t => `
+      <div class="req-item req-row">
+        <div class="req-item-name">${esc(t)}</div>
+        <div class="item-extras">${extrasChips(true)}</div>
+      </div>`).join("") + `</div>`;
   }
 
   function openMultiRequestModal() {
@@ -1493,9 +1508,9 @@
     currentRequestTool  = null;
     currentRequestTools = tools;
     document.getElementById("request-title").textContent    = `${tools.length} Tools Selected`;
-    document.getElementById("request-subtitle").textContent = tools.join("  ·  ");
+    document.getElementById("request-subtitle").textContent = `Superintendent: ${currentSuper}`;
     document.getElementById("request-name").value = "";
-    resetExtras("req");
+    renderRequestItems(tools);
     const btn = document.getElementById("request-btn");
     btn.textContent = `Request ${tools.length} Tools`;
     btn.className   = "btn btn-primary";
@@ -1510,7 +1525,7 @@
     document.getElementById("request-title").textContent    = currentRequestTool;
     document.getElementById("request-subtitle").textContent = `Superintendent: ${currentSuper}`;
     document.getElementById("request-name").value = "";
-    resetExtras("req");
+    renderRequestItems([currentRequestTool]);
     const btn = document.getElementById("request-btn");
     btn.textContent = "Request Tool";
     btn.className   = "btn btn-primary";
@@ -1544,8 +1559,10 @@
 
     try {
       const targetSuper = currentSuper;
-      const extras  = extrasParams("req");
       const tools   = currentRequestTool ? [currentRequestTool] : currentRequestTools;
+      // Same order as the rows drawn by renderRequestItems
+      const rows       = [...document.querySelectorAll("#request-items-list .req-row")];
+      const toolExtras = tools.map((t, i) => readExtras(rows[i]));
       const isMulti = tools.length > 1;
 
       const snapshotElec  = currentTools.map(t => Object.assign({}, t));
@@ -1587,8 +1604,7 @@
         superintendent: targetSuper,
         toolNames:      tools,
         requestedBy:    name,
-        battery:        extras.battery,
-        charger:        extras.charger
+        toolExtras:     toolExtras
       });
 
       if (res.error) {
@@ -1985,7 +2001,7 @@
         }).join("");
 
         return `
-          <div style="background:#f8f9fa; padding:10px 12px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div class="co-item" style="background:#f8f9fa; padding:10px 12px; border-radius:8px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
             <div style="min-width:0; flex:1;">
               <div style="font-weight:600; font-size:14px; color:#1a1a2e;">${esc(item.toolName)}</div>
               <div style="font-size:11px; color:#888;">${item.status === "Requested" ? "Requested ID: " + esc(item.toolId) + (item.name ? " · " + esc(item.name) : "") : "Selected ID: " + esc(item.toolId)}</div>
@@ -1993,6 +2009,7 @@
             <select class="staff-tool-id-select" data-orig-id="${esc(item.toolId)}" data-tool-name="${esc(item.toolName)}" style="padding:6px 8px; border-radius:6px; border:1.5px solid #e0e0e0; font-size:13px; font-weight:600; background:#fff; color:#1a1a2e;">
               ${optionsHtml}
             </select>
+            <div class="item-extras" style="flex-basis:100%; margin-top:0;">${extrasChips(true)}</div>
           </div>`;
       }).join("");
 
@@ -2035,10 +2052,6 @@
     }
     btn.disabled = (actionType !== "cancel");
 
-    resetExtras("act");
-    var extrasRow = document.getElementById("staff-extras-row");
-    if (extrasRow) extrasRow.style.display = (actionType === "checkOut") ? "flex" : "none";
-
     document.getElementById("staff-action-modal").classList.add("active");
     pushModal("staff-action-modal");
   }
@@ -2062,7 +2075,6 @@
     if (isSubmitting) return;
 
     const savedAction = currentStaffAction;
-    const savedExtras = extrasParams("act");
     const name = document.getElementById("staff-action-name").value.trim();
     if (savedAction !== "cancel" && !name) {
       alert("Please enter a name.");
@@ -2099,7 +2111,8 @@
           const origId   = dd.dataset.origId;
           const chosenId = dd.value;
           const tName    = dd.dataset.toolName;
-          payloadItems.push({ toolName: tName, toolId: chosenId, originalToolId: origId, name: name });
+          const x = readExtras(dd.closest(".co-item"));   // this tool's own Battery / Charger
+          payloadItems.push({ toolName: tName, toolId: chosenId, originalToolId: origId, name: name, battery: x.battery, charger: x.charger });
         });
 
         payloadItems.forEach(item => {
@@ -2152,7 +2165,10 @@
       showToast(toastTitle, toastMsg);
 
       let apiParams = { action: apiEndpointAction, superintendent: targetSuper, name: name };
-      if (savedAction === "checkOut") { apiParams.battery = savedExtras.battery; apiParams.charger = savedExtras.charger; }
+      if (savedAction === "checkOut" && selectedItems.length === 1) {   // single check-out sends flat params
+        apiParams.battery = payloadItems[0].battery ? "1" : "0";
+        apiParams.charger = payloadItems[0].charger ? "1" : "0";
+      }
       if (selectedItems.length > 1) {
         apiParams.items = payloadItems;
       } else {
